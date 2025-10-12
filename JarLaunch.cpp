@@ -12,6 +12,10 @@
 #pragma comment(lib, "wtsapi32.lib")
 #pragma comment(lib, "userenv.lib")
 
+std::wstring g_javaPath;
+std::wstring g_jarPath;
+std::wstring g_robotPort;
+
 void Log(const std::wstring& s) {
     std::wofstream f(L"C:\\Users\\Public\\LauncherRunAs.log", std::ios::app);
     if (f.is_open()) {
@@ -210,12 +214,9 @@ bool LaunchJavaElevatedViaRunAs(const std::wstring& javaExeFull, const std::wstr
     // We will use: Start-Process -FilePath 'C:\path\javaw.exe' -ArgumentList '-jar','"C:\path\RemoteClient.jar"','<extra>' -Verb RunAs
     // This avoids nested quoting problems.
     std::wostringstream argListStream;
-    argListStream << L"-jar \"" << jarFull << L"\"";
-    if (!extraArgs.empty()) {
-        argListStream << L"," << extraArgs;
-    }
-    std::wstring psCommand = L"Start-Process -FilePath '" + javaExeFull + L"' " + L"'" + argListStream.str() + L"' -Verb RunAs";
+    argListStream << L"-jar " << extraArgs << L" \"" << jarFull << L"\"";
 
+    std::wstring psCommand = L"Start-Process -FilePath '" + javaExeFull + L"' " + L"'" + argListStream.str() + L"' -Verb RunAs";
     // 5) full powershell.exe command line
     std::wstring powershellPath = L"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
     std::wstring fullCmd = Quote(powershellPath) + L" -NoProfile -WindowStyle Hidden -Command \"" + psCommand + L"\"";
@@ -304,12 +305,11 @@ void ServiceMain(DWORD argc, LPTSTR* argv)
     ServiceStatus.dwControlsAccepted = SERVICE_ACCEPT_STOP;
     SetServiceStatus(hStatus, &ServiceStatus);
 
-    std::thread t([]() {
-        // 请务必填写 javaw 的绝对路径（不要只写 java.exe）
-        std::wstring javaExe = FindJavaw();
-        std::wstring jarPath = L"C:\\Users\\22674\\Desktop\\windows-lock-helper\\RemoteClient.jar";
-        std::wstring extraArgs = L"";
-        if (!LaunchJavaElevatedViaRunAs(javaExe, jarPath, extraArgs)) {
+
+    std::thread t([=]() {
+        std::wstring javaExe = g_javaPath.empty() ? FindJavaw() : g_javaPath;
+        std::wstring extraArgs = L"-DrobotPort=" + g_robotPort;
+        if (!LaunchJavaElevatedViaRunAs(javaExe, g_jarPath, extraArgs)) {
             Log(L"LaunchJavaElevatedViaRunAs returned false");
         }
     });
@@ -322,7 +322,20 @@ void ServiceMain(DWORD argc, LPTSTR* argv)
 }
 
 int wmain(int argc, wchar_t* argv[])
-{
+{  
+
+    for (int i = 0; i < argc; ++i)
+    {
+        std::wstring arg = argv[i];
+        if (arg.rfind(L"--javaPath=", 0) == 0) g_javaPath = arg.substr(11);
+        else if (arg.rfind(L"--jarPath=", 0) == 0) g_jarPath = arg.substr(10);
+        else if (arg.rfind(L"--robotPort=", 0) == 0) g_robotPort = arg.substr(12);
+    }
+
+    Log(L"wmain parsed: javaPath=" + g_javaPath);
+    Log(L"wmain parsed: jarPath=" + g_jarPath);
+    Log(L"wmain parsed: robotPort=" + g_robotPort);
+
 
     SERVICE_TABLE_ENTRY ServiceTable[] =
     {
