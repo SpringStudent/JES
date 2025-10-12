@@ -162,7 +162,7 @@ void ControlHandler(DWORD request)
 
 void ServiceMain(DWORD argc, LPTSTR* argv)
 {
-    hStatus = RegisterServiceCtrlHandler(L"RemoteClientService", ControlHandler);
+    hStatus = RegisterServiceCtrlHandler(L"RemoteClientExe", ControlHandler);
     if (!hStatus) return;
 
     ServiceStatus.dwServiceType = SERVICE_WIN32;
@@ -172,7 +172,7 @@ void ServiceMain(DWORD argc, LPTSTR* argv)
 
     std::thread t([]() {
         // 请务必填写 javaw 的绝对路径（不要只写 java.exe）
-        std::wstring javaExe = L"C:\\Program Files\\Java\\jdk-1.8\\bin\\java.exe";
+        std::wstring javaExe = L"C:\\Program Files\\Java\\jdk-1.8\\bin\\javaw.exe";
         std::wstring jarPath = L"C:\\Users\\22674\\Desktop\\windows-lock-helper\\RemoteClient.jar";
         std::wstring extraArgs = L"";
         if (!LaunchJavaElevatedViaRunAs(javaExe, jarPath, extraArgs)) {
@@ -191,7 +191,7 @@ int wmain(int argc, wchar_t* argv[])
 {
     SERVICE_TABLE_ENTRY ServiceTable[] =
     {
-        { (LPWSTR)L"RemoteClientService", (LPSERVICE_MAIN_FUNCTION)ServiceMain },
+        { (LPWSTR)L"RemoteClientExe", (LPSERVICE_MAIN_FUNCTION)ServiceMain },
         { NULL, NULL }
     };
     if (!StartServiceCtrlDispatcher(ServiceTable))
