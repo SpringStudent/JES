@@ -33,6 +33,140 @@ BOOL EnablePrivilege(HANDLE hToken, LPCTSTR lpszPrivilege)
     return AdjustTokenPrivileges(hToken, FALSE, &tp, sizeof(tp), NULL, NULL);
 }
 
+static bool FileExistsW(const std::wstring& p) {
+    DWORD attr = GetFileAttributesW(p.c_str());
+    return (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY));
+}
+
+// 从环境变量 JAVA_HOME 获取
+static std::wstring GetFromJavaHomeEnv() {
+    wchar_t buf[MAX_PATH] = { 0 };
+    DWORD n = GetEnvironmentVariableW(L"JAVA_HOME", buf, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        std::wstring base = buf;
+        if (base.back() != L'\\') base.push_back(L'\\');
+        std::wstring cand = base + L"bin\\javaw.exe";
+        if (FileExistsW(cand)) return cand;
+    }
+    return L"";
+}
+
+// 从注册表 JavaSoft 查找（尝试 64-bit registry，再 32-bit）
+static std::wstring GetFromRegistryJavaSoft() {
+    const std::wstring keyJRE = L"SOFTWARE\\JavaSoft\\Java Runtime Environment";
+    const std::wstring keyJDK = L"SOFTWARE\\JavaSoft\\Java Development Kit";
+
+    auto tryReadJavaHome = [&](const std::wstring& baseKey, REGSAM wowFlag) -> std::wstring {
+        HKEY hKey = NULL;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, baseKey.c_str(), 0, KEY_READ | wowFlag, &hKey) != ERROR_SUCCESS) return L"";
+        wchar_t curVer[256] = { 0 };
+        DWORD cb = sizeof(curVer);
+        if (RegQueryValueExW(hKey, L"CurrentVersion", NULL, NULL, (LPBYTE)curVer, &cb) == ERROR_SUCCESS) {
+            RegCloseKey(hKey);
+            std::wstring ver = curVer;
+            std::wstring subKey = baseKey + L"\\" + ver;
+            HKEY hk2 = NULL;
+            if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, subKey.c_str(), 0, KEY_READ | wowFlag, &hk2) == ERROR_SUCCESS) {
+                wchar_t javaHome[MAX_PATH] = { 0 }; DWORD cb2 = sizeof(javaHome);
+                if (RegQueryValueExW(hk2, L"JavaHome", NULL, NULL, (LPBYTE)javaHome, &cb2) == ERROR_SUCCESS) {
+                    RegCloseKey(hk2);
+                    std::wstring cand = std::wstring(javaHome);
+                    if (!cand.empty() && cand.back() != L'\\') cand.push_back(L'\\');
+                    cand += L"bin\\javaw.exe";
+                    if (FileExistsW(cand)) return cand;
+                }
+                else {
+                    RegCloseKey(hk2);
+                }
+            }
+        }
+        else {
+            RegCloseKey(hKey);
+        }
+        return L"";
+    };
+
+    // 先尝试 64-bit view
+    std::wstring r = tryReadJavaHome(keyJRE, KEY_WOW64_64KEY);
+    if (!r.empty()) return r;
+    r = tryReadJavaHome(keyJDK, KEY_WOW64_64KEY);
+    if (!r.empty()) return r;
+
+    // 再尝试 32-bit view (如果 64-bit 失败)
+    r = tryReadJavaHome(keyJRE, KEY_WOW64_32KEY);
+    if (!r.empty()) return r;
+    r = tryReadJavaHome(keyJDK, KEY_WOW64_32KEY);
+    if (!r.empty()) return r;
+
+    return L"";
+}
+
+// 从 PATH 中搜索 javaw.exe
+static std::wstring GetFromPathSearch() {
+    wchar_t buf[MAX_PATH] = { 0 };
+    DWORD r = SearchPathW(NULL, L"javaw.exe", NULL, MAX_PATH, buf, NULL);
+    if (r > 0 && r < MAX_PATH) {
+        if (FileExistsW(buf)) return std::wstring(buf);
+    }
+    return L"";
+}
+
+// 在 Program Files 下枚举常见 Java 安装目录
+static std::wstring SearchProgramFilesForJavaw() {
+    wchar_t pf[MAX_PATH] = { 0 }, pf86[MAX_PATH] = { 0 };
+    GetEnvironmentVariableW(L"ProgramFiles", pf, MAX_PATH);
+    GetEnvironmentVariableW(L"ProgramFiles(x86)", pf86, MAX_PATH);
+
+    std::vector<std::wstring> roots;
+    if (pf[0]) roots.push_back(pf);
+    if (pf86[0]) roots.push_back(pf86);
+
+    for (auto& root : roots) {
+        std::wstring javaRoot = root + L"\\Java";
+        // Try pattern Java\*\bin\javaw.exe
+        WIN32_FIND_DATAW fd;
+        std::wstring pattern = javaRoot + L"\\*";
+        HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+                    wcscmp(fd.cFileName, L".") != 0 && wcscmp(fd.cFileName, L"..") != 0) {
+                    std::wstring cand = javaRoot + L"\\" + fd.cFileName + L"\\bin\\javaw.exe";
+                    if (FileExistsW(cand)) {
+                        FindClose(h);
+                        return cand;
+                    }
+                }
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    return L"";
+}
+
+
+// 主入口：按优先级尝试
+std::wstring FindJavaw() {
+    // 1. JAVA_HOME env
+    std::wstring p = GetFromJavaHomeEnv();
+    if (!p.empty()) return p;
+
+    // 2. registry JavaSoft
+    p = GetFromRegistryJavaSoft();
+    if (!p.empty()) return p;
+
+    // 3. PATH search
+    p = GetFromPathSearch();
+    if (!p.empty()) return p;
+
+    // 4. Program Files\Java\* search
+    p = SearchProgramFilesForJavaw();
+    if (!p.empty()) return p;
+
+    // not found
+    return L"";
+}
+
 // Helper: quote for cmdline building
 static std::wstring Quote(const std::wstring& s) {
     if (s.find(L' ') == std::wstring::npos) return s;
@@ -172,7 +306,7 @@ void ServiceMain(DWORD argc, LPTSTR* argv)
 
     std::thread t([]() {
         // 请务必填写 javaw 的绝对路径（不要只写 java.exe）
-        std::wstring javaExe = L"C:\\Program Files\\Java\\jdk-1.8\\bin\\javaw.exe";
+        std::wstring javaExe = FindJavaw();
         std::wstring jarPath = L"C:\\Users\\22674\\Desktop\\windows-lock-helper\\RemoteClient.jar";
         std::wstring extraArgs = L"";
         if (!LaunchJavaElevatedViaRunAs(javaExe, jarPath, extraArgs)) {
@@ -189,6 +323,7 @@ void ServiceMain(DWORD argc, LPTSTR* argv)
 
 int wmain(int argc, wchar_t* argv[])
 {
+
     SERVICE_TABLE_ENTRY ServiceTable[] =
     {
         { (LPWSTR)L"RemoteClientExe", (LPSERVICE_MAIN_FUNCTION)ServiceMain },
