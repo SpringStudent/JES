@@ -15,6 +15,7 @@
 std::wstring g_javaPath;
 std::wstring g_jarPath;
 std::wstring g_robotPort;
+std::wstring g_configFile;
 
 void Log(const std::wstring& s) {
     std::wofstream f(L"C:\\Users\\Public\\LauncherRunAs.log", std::ios::app);
@@ -309,6 +310,9 @@ void ServiceMain(DWORD argc, LPTSTR* argv)
     std::thread t([=]() {
         std::wstring javaExe = g_javaPath.empty() ? FindJavaw() : g_javaPath;
         std::wstring extraArgs = L"-DrobotPort=" + g_robotPort;
+        if (!g_configFile.empty()) {
+            extraArgs += L" -DconfigFile=" + g_configFile;
+        }
         if (!LaunchJavaElevatedViaRunAs(javaExe, g_jarPath, extraArgs)) {
             Log(L"LaunchJavaElevatedViaRunAs returned false");
         }
@@ -330,6 +334,7 @@ int wmain(int argc, wchar_t* argv[])
         if (arg.rfind(L"--javaPath=", 0) == 0) g_javaPath = arg.substr(11);
         else if (arg.rfind(L"--jarPath=", 0) == 0) g_jarPath = arg.substr(10);
         else if (arg.rfind(L"--robotPort=", 0) == 0) g_robotPort = arg.substr(12);
+        else if (arg.rfind(L"--configFile=", 0) == 0) g_configFile = arg.substr(13);
     }
 
     Log(L"wmain parsed: javaPath=" + g_javaPath);
