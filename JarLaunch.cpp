@@ -313,8 +313,16 @@ void ServiceMain(DWORD argc, LPTSTR* argv)
         if (!g_configFile.empty()) {
             extraArgs += L" -DconfigFile=" + g_configFile;
         }
-        if (!LaunchJavaElevatedViaRunAs(javaExe, g_jarPath, extraArgs)) {
-            Log(L"LaunchJavaElevatedViaRunAs returned false");
+        // 服务开机自启时用户可能尚未登录，WTSQueryUserToken 会失败；登录后需自动重试拉起客户端
+        while (ServiceStatus.dwCurrentState == SERVICE_RUNNING) {
+            if (LaunchJavaElevatedViaRunAs(javaExe, g_jarPath, extraArgs)) {
+                Log(L"RemoteClient launch requested");
+                break;
+            }
+            Log(L"LaunchJavaElevatedViaRunAs failed, retry in 5s");
+            for (int i = 0; i < 50 && ServiceStatus.dwCurrentState == SERVICE_RUNNING; ++i) {
+                Sleep(100);
+            }
         }
     });
     t.detach();
